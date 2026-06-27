@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Voltage Drift - COMP 440 Project 3</title>
+    <style>
+        body {
+            margin: 0;
+            background: #111;
+            color: #fff;
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 2px solid #444;
+            background: #15151c;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        #ui {
+            width: 800px;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="batteryDisplay">Battery: 100%</div>
+        <div id="scoreDisplay">Time Survived: 0s</div>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- GAME STATE ---
+let lastTime = 0;
+let score = 0;
+let gameOver = false;
+
+// Player Properties (System 1)
+const player = {
+    x: 400,
+    y: 300,
+    radius: 15,
+    speed: 4,
+    battery: 100,
+    maxBattery: 100,
+    drainRate: 8 // battery units lost per second while moving
+};
+
+// Controls tracking
+const keys = { w: false, a: false, s: false, d: false };
+
+// Power Nodes Collection (System 1)
+let nodes = [];
+const maxNodes = 5;
+
+// Storm Properties (System 2)
+const storm = {
+    x: 400,
+    y: 300,
+    radius: 100,
+    targetX: 400,
+    targetY: 300,
+    speed: 1.5,
+    pullStrength: 30, // Base pixels per second pull force
+    timer: 0
+};
+
+// --- INITIALIZATION ---
+function spawnNode() {
+    return {
+        x: Math.random() * (canvas.width - 40) + 20,
+        y: Math.random() * (canvas.height - 40) + 20,
+        radius: 8
+    };
+}
+
+for (let i = 0; i < maxNodes; i++) {
+    nodes.push(spawnNode());
+}
+
+// --- INPUT LISTENERS ---
+window.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true;
+});
+window.addEventListener("keyup", (e) => {
+    if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false;
+});
+
+// --- MAIN LOOP ---
+function gameLoop(timestamp) {
+    if (lastTime === 0) lastTime = timestamp;
+    let dt = (timestamp - lastTime) / 1000; // Delta time in seconds
+    lastTime = timestamp;
+
+    if (!gameOver) {
+        update(dt);
+        draw();
+        requestAnimationFrame(gameLoop);
+    } else {
+        drawGameOver();
+    }
+}
+
+// --- UPDATE LOGIC ---
+function update(dt) {
+    score += dt;
+    document.getElementById("scoreDisplay").innerText = `Time Survived: ${Math.floor(score)}s`;
+
+    // 1. Storm Movement Logic (System 2)
+    storm.timer += dt;
+    if (storm.timer > 4) { // Every 4 seconds, storm picks a new random destination
+        storm.targetX = Math.random() * canvas.width;
+        storm.targetY = Math.random() * canvas.height;
+        storm.timer = 0;
+    }
+    // Move storm toward target
+    let sDx = storm.targetX - storm.x;
+    let sDy = storm.targetY - storm.y;
+    let sDist = Math.hypot(sDx, sDy);
+    if (sDist > 5) {
+        storm.x += (sDx / sDist) * storm.speed;
+        storm.y += (sDy / sDist) * storm.speed;
+    }
+
+    // Dynamic Difficulty Escalation (The Curve Rule)
+    // Pull strength increases smoothly over time to form the curve
+    let currentPull = storm.pullStrength + (score * 1.5); 
+
+    // 2. Apply Storm Pull Force (System Interaction)
+    // Pull the player
+    let pDx = storm.x - player.x;
+    let pDy = storm.y - player.y;
+    let pDist = Math.hypot(pDx, pDy);
+    if (pDist > 10) {
+        player.x += (pDx / pDist) * currentPull * dt;
+        player.y += (pDy / pDist) * currentPull * dt;
+    }
+
+    // Pull the nodes (This alters System 1 mechanics completely!)
+    nodes.forEach(node => {
+        let nDx = storm.x - node.x;
+        let nDy = storm.y - node.y;
+        let nDist = Math.hypot(nDx, nDy);
+        if (nDist > 10) {
+            node.x += (nDx / nDist) * (currentPull * 0.7) * dt; 
+            node.y += (nDy / nDist) * (currentPull * 0.7) * dt;
+        }
+    });
+
+    // 3. Player Movement & Battery Drain (System 1)
+    let isMoving = keys.w || keys.a || keys.s || keys.d;
+    if (isMoving) {
+        if (keys.w) player.y -= player.speed;
+        if (keys.s) player.y += player.speed;
+        if (keys.a) player.x -= player.speed;
+        if (keys.d) player.x += player.speed;
+        
+        player.battery -= player.drainRate * dt;
+    } else {
+        // Ambient background battery loss even when standing still
+        player.battery -= (player.drainRate * 0.2) * dt; 
+    }
+
+    // Bound player to arena screen edges
+    player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
+    player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
+
+    // Update UI meter
+    player.battery = Math.max(0, player.battery);
+    document.getElementById("batteryDisplay").innerText = `Battery: ${Math.floor(player.battery)}%`;
+
+    if (player.battery <= 0) {
+        gameOver = true;
+    }
+
+    // 4. Collision Detection (Player absorbing Fuel Nodes)
+    for (let i = nodes.length - 1; i >= 0; i--) {
+        let dist = Math.hypot(player.x - nodes[i].x, player.y - nodes[i].y);
+        if (dist < player.radius + nodes[i].radius) {
+            // Absorb fuel
+            player.battery = Math.min(player.maxBattery, player.battery + 25);
+            // Replace gathered node with a fresh one randomly placed
+            nodes[i] = spawnNode();
+        }
+    }
+}
+
+// --- DRAW LOGIC ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw Storm Radius Hazard Visualizer (System 2)
+    ctx.beginPath();
+    ctx.arc(storm.x, storm.y, storm.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 150, 255, 0.08)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0, 150, 255, 0.3)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Draw Storm Core
+    ctx.beginPath();
+    ctx.arc(storm.x, storm.y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#00bfff";
+    ctx.fill();
+
+    // Draw Fuel Nodes (System 1)
+    nodes.forEach(node => {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#39ff14"; // Neon green energy color
+        ctx.fill();
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = "#39ff14";
+    });
+    ctx.shadowBlur = 0; // reset effects
+
+    // Draw Player Ship (System 1)
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#ff007f"; // Hot pink player color
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+}
+
+function drawGameOver() {
+    ctx.fillStyle = "rgba(0,0,0,0.85)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    ctx.fillStyle = "#ff3333";
+    ctx.font = "bold 40px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("BATTERY DEPLETED", canvas.width / 2, canvas.height / 2 - 20);
+    
+    ctx.fillStyle = "#fff";
+    ctx.font = "20px sans-serif";
+    ctx.fillText(`You kept the core functional for ${Math.floor(score)} seconds.`, canvas.width / 2, canvas.height / 2 + 30);
+}
+
+// Start Game Execution
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
