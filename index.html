@@ -43,12 +43,14 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// --- GAME STATE ---
+// ==========================================
+// 1. GAME STATE & SYSTEM PROPERTIES
+// ==========================================
 let lastTime = 0;
 let score = 0;
 let gameOver = false;
 
-// Player Properties (System 1)
+// SYSTEM 1: Player Properties (Tracks coordinates & internal resource pool)
 const player = {
     x: 400,
     y: 300,
@@ -56,17 +58,17 @@ const player = {
     speed: 4,
     battery: 100,
     maxBattery: 100,
-    drainRate: 8 // battery units lost per second while moving
+    drainRate: 8 // Units lost per second while moving
 };
 
-// Controls tracking
+// Input State Tracking
 const keys = { w: false, a: false, s: false, d: false };
 
-// Power Nodes Collection (System 1)
+// SYSTEM 1: Fuel Node Collection Array
 let nodes = [];
 const maxNodes = 5;
 
-// Storm Properties (System 2)
+// SYSTEM 2: Storm Properties (Tracks spatial vectors and pull coefficients)
 const storm = {
     x: 400,
     y: 300,
@@ -74,11 +76,14 @@ const storm = {
     targetX: 400,
     targetY: 300,
     speed: 1.5,
-    pullStrength: 30, // Base pixels per second pull force
+    pullStrength: 30, // Base gravitational acceleration (pixels per second)
     timer: 0
 };
 
-// --- INITIALIZATION ---
+// ==========================================
+// 2. INITIALIZATION & HELPER FUNCTIONS
+// ==========================================
+// Generates a randomized vector placement for newly initialized fuel nodes
 function spawnNode() {
     return {
         x: Math.random() * (canvas.width - 40) + 20,
@@ -87,11 +92,12 @@ function spawnNode() {
     };
 }
 
+// Populate the initial array map with 5 distinct fuel objectives
 for (let i = 0; i < maxNodes; i++) {
     nodes.push(spawnNode());
 }
 
-// --- INPUT LISTENERS ---
+// Keyboard Listeners tracking persistent down/up input frames
 window.addEventListener("keydown", (e) => {
     if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true;
 });
@@ -99,10 +105,12 @@ window.addEventListener("keyup", (e) => {
     if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false;
 });
 
-// --- MAIN LOOP ---
+// ==========================================
+// 3. CORE ENGINE ENGINE LOOP
+// ==========================================
 function gameLoop(timestamp) {
     if (lastTime === 0) lastTime = timestamp;
-    let dt = (timestamp - lastTime) / 1000; // Delta time in seconds
+    let dt = (timestamp - lastTime) / 1000; // Calculates precise delta time in seconds
     lastTime = timestamp;
 
     if (!gameOver) {
@@ -114,19 +122,21 @@ function gameLoop(timestamp) {
     }
 }
 
-// --- UPDATE LOGIC ---
+// ==========================================
+// 4. SYSTEMS LOGIC & INTERACTION ENGINE
+// ==========================================
 function update(dt) {
-    score += dt;
+    score += dt; // Linear progression tracking
     document.getElementById("scoreDisplay").innerText = `Time Survived: ${Math.floor(score)}s`;
 
-    // 1. Storm Movement Logic (System 2)
+    // --- SYSTEM 2: STORM PATHFINDING NAVIGATION ---
     storm.timer += dt;
-    if (storm.timer > 4) { // Every 4 seconds, storm picks a new random destination
+    if (storm.timer > 4) { // Relocates target destination every 4 seconds
         storm.targetX = Math.random() * canvas.width;
         storm.targetY = Math.random() * canvas.height;
         storm.timer = 0;
     }
-    // Move storm toward target
+    // Interpolate the storm's current position towards its active destination
     let sDx = storm.targetX - storm.x;
     let sDy = storm.targetY - storm.y;
     let sDist = Math.hypot(sDx, sDy);
@@ -135,12 +145,12 @@ function update(dt) {
         storm.y += (sDy / sDist) * storm.speed;
     }
 
-    // Dynamic Difficulty Escalation (The Curve Rule)
-    // Pull strength increases smoothly over time to form the curve
+    // --- DIFFICULTY CURVE SCALE RULE ---
+    // Mathematically compounds difficulty by modifying pull forces linearly over time
     let currentPull = storm.pullStrength + (score * 1.5); 
 
-    // 2. Apply Storm Pull Force (System Interaction)
-    // Pull the player
+    // --- CORE INTERACTION BLOCK: DUAL SYSTEM COUPLING ---
+    // A) Apply environmental vector pull to the Player entity
     let pDx = storm.x - player.x;
     let pDy = storm.y - player.y;
     let pDist = Math.hypot(pDx, pDy);
@@ -149,7 +159,7 @@ function update(dt) {
         player.y += (pDy / pDist) * currentPull * dt;
     }
 
-    // Pull the nodes (This alters System 1 mechanics completely!)
+    // B) Apply identical pull force to the Fuel Nodes (This fundamentally changes System 1)
     nodes.forEach(node => {
         let nDx = storm.x - node.x;
         let nDy = storm.y - node.y;
@@ -160,7 +170,7 @@ function update(dt) {
         }
     });
 
-    // 3. Player Movement & Battery Drain (System 1)
+    // --- SYSTEM 1: PLAYER INPUT HANDLING & NAVIGATION ---
     let isMoving = keys.w || keys.a || keys.s || keys.d;
     if (isMoving) {
         if (keys.w) player.y -= player.speed;
@@ -168,41 +178,42 @@ function update(dt) {
         if (keys.a) player.x -= player.speed;
         if (keys.d) player.x += player.speed;
         
-        player.battery -= player.drainRate * dt;
+        player.battery -= player.drainRate * dt; // Active movement drain penalty
     } else {
-        // Ambient background battery loss even when standing still
-        player.battery -= (player.drainRate * 0.2) * dt; 
+        player.battery -= (player.drainRate * 0.2) * dt; // Passive, ambient stationary drain
     }
 
-    // Bound player to arena screen edges
+    // Structural Boundary Hard Clamps (Keeps player securely bounded within 800x600 arena)
     player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
     player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
 
-    // Update UI meter
+    // Update the state display meter
     player.battery = Math.max(0, player.battery);
     document.getElementById("batteryDisplay").innerText = `Battery: ${Math.floor(player.battery)}%`;
 
+    // Terminate check
     if (player.battery <= 0) {
         gameOver = true;
     }
 
-    // 4. Collision Detection (Player absorbing Fuel Nodes)
+    // --- COLLISION MATRIX RESOLUTION ---
+    // Evaluates circle-on-circle bounding boxes between the player and all active fuel targets
     for (let i = nodes.length - 1; i >= 0; i--) {
         let dist = Math.hypot(player.x - nodes[i].x, player.y - nodes[i].y);
         if (dist < player.radius + nodes[i].radius) {
-            // Absorb fuel
-            player.battery = Math.min(player.maxBattery, player.battery + 25);
-            // Replace gathered node with a fresh one randomly placed
-            nodes[i] = spawnNode();
+            player.battery = Math.min(player.maxBattery, player.battery + 25); // Replenish capacity
+            nodes[i] = spawnNode(); // Recycle consumed index with a new coordinate footprint
         }
     }
 }
 
-// --- DRAW LOGIC ---
+// ==========================================
+// 5. GRAPHICS RENDERING SYSTEM
+// ==========================================
 function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height); // Flush previous frames
 
-    // Draw Storm Radius Hazard Visualizer (System 2)
+    // Render System 2 Hazard Space (The storm's visual area effect)
     ctx.beginPath();
     ctx.arc(storm.x, storm.y, storm.radius, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(0, 150, 255, 0.08)";
@@ -211,33 +222,34 @@ function draw() {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Draw Storm Core
+    // Render Storm center origin
     ctx.beginPath();
     ctx.arc(storm.x, storm.y, 8, 0, Math.PI * 2);
     ctx.fillStyle = "#00bfff";
     ctx.fill();
 
-    // Draw Fuel Nodes (System 1)
+    // Render System 1 Objectives (Neon Green Energy Nodes)
     nodes.forEach(node => {
         ctx.beginPath();
         ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-        ctx.fillStyle = "#39ff14"; // Neon green energy color
+        ctx.fillStyle = "#39ff14"; 
         ctx.fill();
         ctx.shadowBlur = 10;
         ctx.shadowColor = "#39ff14";
     });
-    ctx.shadowBlur = 0; // reset effects
+    ctx.shadowBlur = 0; // Clear glows to avoid bleeding into player assets
 
-    // Draw Player Ship (System 1)
+    // Render System 1 Player Entity (Hot Pink Ship Circle)
     ctx.beginPath();
     ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-    ctx.fillStyle = "#ff007f"; // Hot pink player color
+    ctx.fillStyle = "#ff007f"; 
     ctx.fill();
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 2;
     ctx.stroke();
 }
 
+// Render the final game over viewport state
 function drawGameOver() {
     ctx.fillStyle = "rgba(0,0,0,0.85)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -252,7 +264,7 @@ function drawGameOver() {
     ctx.fillText(`You kept the core functional for ${Math.floor(score)} seconds.`, canvas.width / 2, canvas.height / 2 + 30);
 }
 
-// Start Game Execution
+// Trigger loop sequence on load
 requestAnimationFrame(gameLoop);
 </script>
 </body>
